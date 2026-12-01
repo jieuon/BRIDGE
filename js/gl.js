@@ -33,13 +33,14 @@ float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(
   SH.model = {
     vs: `#version 300 es
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN;
-uniform mat4 uVP,uM; out vec3 vW,vL,vN,vLN;
-void main(){vL=aP;vLN=aN;vec4 w=uM*vec4(aP,1.);vW=w.xyz;vN=mat3(uM)*aN;gl_Position=uVP*w;}`,
+layout(location=2) in vec3 aB; layout(location=3) in vec3 aH; layout(location=4) in vec3 aE0; layout(location=5) in vec3 aE1; layout(location=6) in vec3 aE2; layout(location=7) in vec3 aG;
+uniform mat4 uVP,uM; out vec3 vW,vL,vN,vLN,vB,vH,vE0,vE1,vE2,vG;
+void main(){vL=aP;vLN=aN;vec4 w=uM*vec4(aP,1.);vW=w.xyz;mat3 m=mat3(uM);vN=m*aN;vB=aB;vH=aH;vE0=m*aE0;vE1=m*aE1;vE2=m*aE2;vG=m*aG;gl_Position=uVP*w;}`,
     fs: `#version 300 es
 precision highp float;
-in vec3 vW,vL,vN,vLN; out vec4 o;
+in vec3 vW,vL,vN,vLN,vB,vH,vE0,vE1,vE2,vG; out vec4 o;
 uniform vec3 uCam,uBase,uLedT,uLedB,uSpotP; uniform float uMet,uRough,uClear,uRole,uMode,uTint,uStudio,uVis,uSpill,uSpotA,uRim;
-uniform sampler2D uTex;
+uniform sampler2D uTex; uniform float uBev,uMat;
 vec3 ACES(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 float strip(float x,float c,float w){return smoothstep(w,0.,abs(x-c));}
 vec3 env(vec3 d,float r){
@@ -51,13 +52,32 @@ vec3 env(vec3 d,float r){
   c+=vec3(.2,.2,.3)*.18*strip(d.z,.9,w+.1);
   c+=vec3(.4,.4,.6)*.30*strip(d.z,-.9,w+.2);
   c+=vec3(.75,.75,.9)*.30*strip(d.y,.3,.22+r*.3)*strip(d.x,-.25,.55);
+  // studio front fill: large soft panels on the viewer side (and the opposite face) so fronts are lit, not just the top edge
+  float fz=smoothstep(.15,.95,d.z)+.7*smoothstep(.15,.95,-d.z);
+  c+=vec3(.95,.93,1.)*uStudio*fz*(.10+.22*smoothstep(-.6,.6,d.y))*(1.-r*.3);
+  c+=vec3(.9,.92,1.)*uStudio*.30*strip(d.z,.62,.16+r*.2)*strip(d.x,0.,.7+r*.4)*smoothstep(-.7,.2,d.y);
+  c+=vec3(1.,.99,1.)*uStudio*1.1*strip(d.x,.55,.07+r*.3)*strip(d.y,.15,.7)*step(0.,d.z+.2);
+  c+=vec3(.8,.84,1.)*uStudio*.9*strip(d.x,-.6,.06+r*.3)*strip(d.y,.1,.7)*step(0.,d.z+.2);
+  c+=vec3(1.)*uStudio*.8*strip(d.y,.55,.05+r*.25)*strip(d.z,.7,.5);
   float sl=strip(d.y,.16,.05+r*.25);
   c+=vec3(.42,.34,1.)*.55*uStudio*uTint*(1.-r)*(1.-.7*uMet)*sl*(strip(d.z,.78,.9)+strip(d.z,-.78,.9));
   return c;
 }
 void main(){
   if(uMode>.5){vec3 c=uRole==1.?uLedT*3.:(uRole==2.?uLedB*1.3:vec3(0.));o=vec4(c*uVis,1.);return;}
-  vec3 V=normalize(uCam-vW),N=normalize(vN); if(dot(N,V)<0.)N=-N;
+  vec3 V=normalize(uCam-vW),N=normalize(vN);
+  // rounded-edge (R) look: near every crease the normal rolls toward the neighbouring face, so the corner catches light like a real fillet
+  float bev=0.;
+  if(uStudio>.01&&uBev>.5){
+    float px=length(fwidth(vW)); float rr=min(max(.011,3.2*px),.03)*uStudio;
+    vec3 G=normalize(vG); vec3 dd=vB*vH; vec3 bn=N;
+    for(int i=0;i<3;i++){
+      vec3 En=normalize(i==0?vE0:(i==1?vE1:vE2)); float di=i==0?dd.x:(i==1?dd.y:dd.z);
+      if(dot(En,G)<.80&&dot(En,G)>-.2){ float t=1.-smoothstep(0.,rr,di); t*=t*(3.-2.*t); vec3 bis=normalize(G+En); bn=normalize(bn+(bis-bn)*t*.95); bev=max(bev,t); }
+    }
+    N=bn;
+  }
+  if(dot(N,V)<0.)N=-N;
   if(uRole>.5&&uRole<2.5){vec3 c=(uRole==1.?uLedT:uLedB*.8);o=vec4(pow(c*1.15+vec3(.06),vec3(1./2.2))*uVis,1.);return;}
   vec3 R=reflect(-V,N);float ndv=clamp(dot(N,V),0.,1.);
   vec3 F0=mix(vec3(.04),uBase,uMet);vec3 F=F0+(1.-F0)*pow(1.-ndv,5.);
@@ -66,10 +86,16 @@ void main(){
   float dt=length(vec3(max(abs(vL.x)-.285,0.),vL.y-.2015,vL.z));
   float db=length(vec3(max(abs(vL.x)-.27,0.),vL.y-.1215,vL.z));
   vec3 spill=uLedT*.55/(1.+pow(dt*45.,2.))+uLedB*.22/(1.+pow(db*45.,2.));
+  if(uMat>1.5){ spec=env(R,.02)*F*.38; dif*=.1; }
   vec3 col=dif+spec+(uBase*2.+.02)*spill*1.6*uSpill;
+  if(uMat>.5&&uMat<1.5){ // satin metal: soft sheen that rolls across the surface with the view angle
+    col+=vec3(.55,.56,.66)*pow(1.-ndv,1.6)*.12*uStudio+vec3(.5,.5,.6)*.03*uStudio*smoothstep(-.5,.8,N.y);
+  }
   if(uClear>0.){col+=env(R,.03)*(.05+.95*pow(1.-ndv,5.))*uClear*1.4;}
   // rim light: cool-violet edge so the silhouette separates from the backdrop
   col+=vec3(.72,.70,.95)*pow(1.-ndv,4.6)*uRim*(.18+.30*uMet)*(1.-.75*uClear);
+  // bevel catch-light + soft fresnel silhouette glow (studio scenes)
+  col+=vec3(.90,.89,1.)*(bev*.38+.40*pow(1.-ndv,2.6))*uStudio*(.45+.55*uMet)*(1.-.8*uClear);
   // selected-part spotlight: lime pool on the part, everything else steps back
   float sd=distance(vW,uSpotP);
   col*=mix(1.,.38+.62*exp(-sd*sd*2.6),uSpotA);
@@ -660,6 +686,42 @@ void main(){
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   };
 
+  /* un-index the GLB and attach, per triangle, the face normals of its three neighbours + barycentric/altitude data (used for the rounded-edge shading; geometry itself is unchanged) */
+  function bevelMesh(P, N, I) {
+    const nt = I.length / 3, key = (i) => Math.round(P[i * 3] * 4000) + ',' + Math.round(P[i * 3 + 1] * 4000) + ',' + Math.round(P[i * 3 + 2] * 4000);
+    const wid = new Map(), W = new Int32Array(P.length / 3); let nw = 0;
+    for (let i = 0; i < W.length; i++) { const k = key(i); let v = wid.get(k); if (v === undefined) { v = nw++; wid.set(k, v); } W[i] = v; }
+    const fn = new Float32Array(nt * 3), edges = new Map();
+    for (let t = 0; t < nt; t++) {
+      const a = I[t * 3], b = I[t * 3 + 1], c = I[t * 3 + 2];
+      const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2], vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1;
+      // orient with the stored vertex normals so it matches the shading side
+      const sx = N[a * 3] + N[b * 3] + N[c * 3], sy = N[a * 3 + 1] + N[b * 3 + 1] + N[c * 3 + 1], sz = N[a * 3 + 2] + N[b * 3 + 2] + N[c * 3 + 2]; const sg = (nx * sx + ny * sy + nz * sz) < 0 ? -1 : 1;
+      fn[t * 3] = sg * nx / l; fn[t * 3 + 1] = sg * ny / l; fn[t * 3 + 2] = sg * nz / l;
+      const w = [W[a], W[b], W[c]];
+      for (let e = 0; e < 3; e++) { const p = w[(e + 1) % 3], q = w[(e + 2) % 3]; const k = p < q ? p + '_' + q : q + '_' + p; const arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]); }
+    }
+    const n = nt * 3, o = { P: new Float32Array(n * 3), N: new Float32Array(n * 3), B: new Float32Array(n * 3), H: new Float32Array(n * 3), E0: new Float32Array(n * 3), E1: new Float32Array(n * 3), E2: new Float32Array(n * 3), G: new Float32Array(n * 3), count: n };
+    for (let t = 0; t < nt; t++) {
+      const idx = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]], w = idx.map(i => W[i]);
+      const pt = idx.map(i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
+      const len = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      const L = [len(pt[1], pt[2]), len(pt[2], pt[0]), len(pt[0], pt[1])]; // edge opposite vertex i
+      const ux = pt[1][0] - pt[0][0], uy = pt[1][1] - pt[0][1], uz = pt[1][2] - pt[0][2], vx = pt[2][0] - pt[0][0], vy = pt[2][1] - pt[0][1], vz = pt[2][2] - pt[0][2];
+      const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      const H = L.map(l => area2 / (l || 1e-9));
+      const g = [fn[t * 3], fn[t * 3 + 1], fn[t * 3 + 2]];
+      const E = [0, 1, 2].map(e => { const p = w[(e + 1) % 3], q = w[(e + 2) % 3]; const arr = edges.get(p < q ? p + '_' + q : q + '_' + p); let nb = g; if (arr && arr.length === 2) { const o2 = arr[0] === t ? arr[1] : arr[0]; nb = [fn[o2 * 3], fn[o2 * 3 + 1], fn[o2 * 3 + 2]]; const d = g[0] * nb[0] + g[1] * nb[1] + g[2] * nb[2]; if (d < -.2) nb = g; } return nb; });
+      for (let v = 0; v < 3; v++) {
+        const o3 = (t * 3 + v) * 3, i = idx[v];
+        o.P.set(pt[v], o3); o.N[o3] = N[i * 3]; o.N[o3 + 1] = N[i * 3 + 1]; o.N[o3 + 2] = N[i * 3 + 2];
+        o.B[o3 + v] = 1; o.H.set(H, o3); o.E0.set(E[0], o3); o.E1.set(E[1], o3); o.E2.set(E[2], o3); o.G.set(g, o3);
+      }
+    }
+    return o;
+  }
+
   /* ---------- GLB loading ---------- */
   BR.loadModel = function (buf) {
     const dv = new DataView(buf);
@@ -678,18 +740,21 @@ void main(){
       const P = acc(pr.attributes.POSITION).slice(); for (let i = 0; i < P.length; i++) P[i] *= .01;
       const N = acc(pr.attributes.NORMAL), I = acc(pr.indices);
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-      const b1 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b1); gl.bufferData(gl.ARRAY_BUFFER, P, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      const b2 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b2); gl.bufferData(gl.ARRAY_BUFFER, N, gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-      const b3 = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b3); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
+      const F = bevelMesh(P, N, I);
+      const mkb = (loc, arr, n) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0); };
+      mkb(0, F.P, 3); mkb(1, F.N, 3); mkb(2, F.B, 3); mkb(3, F.H, 3); mkb(4, F.E0, 3); mkb(5, F.E1, 3); mkb(6, F.E2, 3); mkb(7, F.G, 3);
       const isLight = /Light/i.test(mat.name || '') || /조명/.test(m.name || '');
       const cy = (mn[1] + mx[1]) / 2, w = mx[0] - mn[0], h = mx[1] - mn[1];
       let role = 0, tint = 1, spill = 1;
       if (isLight) role = cy > .16 ? 1 : 2;
       else if (w > .6) { tint = 0; spill = .35; }                      // frame (legs): neutral reflections only
       else if (Math.abs(w - .58) < .03 && Math.abs(h - .07) < .02) role = 3; // display
+      let matK = 0, baseO = null, metO = null, roughO = null;
+      if (role === 3) matK = 2; else if (!isLight && w > .6) { matK = 1; baseO = [.13, .13, .15]; metO = .95; roughO = .42; }
       G.meshes.push({
-        vao, count: I.length, itype: I instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, role, tint, spill,
-        base: (pbr.baseColorFactor || [1, 1, 1]).slice(0, 3), met: pbr.metallicFactor == null ? 1 : pbr.metallicFactor, rough: pbr.roughnessFactor == null ? 1 : pbr.roughnessFactor,
+        mat: matK,
+        vao, count: F.count, bev: /Camera|Button/i.test(mat.name || '') || isLight ? 0 : 1, role, tint, spill,
+        base: baseO || (pbr.baseColorFactor || [1, 1, 1]).slice(0, 3), met: metO != null ? metO : (pbr.metallicFactor == null ? 1 : pbr.metallicFactor), rough: roughO != null ? roughO : (pbr.roughnessFactor == null ? 1 : pbr.roughnessFactor),
         clear: mat.extensions && mat.extensions.KHR_materials_clearcoat ? mat.extensions.KHR_materials_clearcoat.clearcoatFactor : 0
       });
     });
@@ -714,8 +779,8 @@ void main(){
     G.meshes.forEach(m => {
       if (mode === 1 && m.role !== 1 && m.role !== 2) return;
       gl.uniform3fv(u.uBase, m.base); gl.uniform1f(u.uMet, m.met); gl.uniform1f(u.uRough, m.rough); gl.uniform1f(u.uClear, m.clear);
-      gl.uniform1f(u.uRole, m.role); gl.uniform1f(u.uTint, m.tint); gl.uniform1f(u.uSpill, m.spill);
-      gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0);
+      gl.uniform1f(u.uBev, m.bev); gl.uniform1f(u.uMat, m.mat); gl.uniform1f(u.uRole, m.role); gl.uniform1f(u.uTint, m.tint); gl.uniform1f(u.uSpill, m.spill);
+      gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.count);
     });
     gl.bindVertexArray(null);
   }
